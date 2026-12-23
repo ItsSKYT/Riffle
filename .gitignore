@@ -1,0 +1,9 @@
+/target/
+__pycache__/
+*.log
+*.pdb
+.env
+.vs/
+.idea/
+.vscode/
+Thumbs.db

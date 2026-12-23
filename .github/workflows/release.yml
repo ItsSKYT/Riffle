@@ -1,0 +1,33 @@
+name: Release
+
+# Tag w rodzaju v0.1.0 buduje paczkę i tworzy szkic wydania.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: Windows x64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/Riffle/licenses | Out-Null
+          Copy-Item target/release/riffle.exe, LICENSE, README.md dist/Riffle/
+          Copy-Item assets/fonts/OFL-*.txt dist/Riffle/licenses/
+          Copy-Item assets/icons/LICENSE dist/Riffle/licenses/Lucide.txt
+          Compress-Archive -Path dist/Riffle -DestinationPath Riffle-windows-x64.zip
+      - name: Draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME Riffle-windows-x64.zip --draft --verify-tag --generate-notes
