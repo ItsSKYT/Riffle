@@ -25,10 +25,12 @@ use wry::{MemoryUsageLevel, WebContext, WebViewBuilder, WebViewBuilderExtWindows
 
 const BRIDGE: &str = include_str!("bridge.js");
 const HOME: &str = "https://music.apple.com/";
+// Do not add --disable-component-update: WebView2 delivers Widevine as a component, and with
+// --disable-gpu turning PlayReady off there would be no DRM left, so no full songs.
 const ARGS: &str = "--autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
 --disable-renderer-backgrounding --disable-backgrounding-occluded-windows \
 --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,SpareRendererForSitePerProcess,BackForwardCache,Translate,msEdgeSidebarV2 \
---disable-gpu --disable-software-rasterizer --disable-extensions --disable-component-update --disable-sync \
+--disable-gpu --disable-software-rasterizer --disable-extensions --disable-sync \
 --renderer-process-limit=1 --js-flags=--optimize-for-size";
 
 enum Cmd {
@@ -129,38 +131,53 @@ fn run(
     let mut context = WebContext::new(Some(crate::config::data_dir().join("webview")));
     let lite = Arc::new(AtomicBool::new(true));
 
-    let (ipc_tx, ipc_pending, ipc_lite) = (tx.clone(), pending.clone(), lite.clone());
-    let strip = event_loop.create_proxy();
-    let webview = WebViewBuilder::new_with_web_context(&mut context)
-        .with_additional_browser_args(ARGS)
-        .with_initialization_script_for_main_only(BRIDGE, true)
-        .with_ipc_handler(move |req| {
-            // Only Apple's player page may talk to the app.
-            if req.uri().host() != Some("music.apple.com") {
-                return;
-            }
-            let Ok(mut v) = serde_json::from_str::<Value>(req.body()) else { return };
-            match v["t"].as_str() {
-                Some("res") => {
-                    let id = v["id"].as_u64().unwrap_or(0);
-                    if let Some(s) = ipc_pending.lock().unwrap().remove(&id) {
-                        let _ = s.send(if v["ok"] == true {
-                            Ok(v["data"].take())
-                        } else {
-                            Err(anyhow!("{} ({})", v["err"].as_str().unwrap_or("Błąd"), v["status"]))
-                        });
+    // The previous copy may still be closing and holding the profile.
+    let mut tries = 0;
+    let webview = loop {
+        let (ipc_tx, ipc_pending, ipc_lite) = (tx.clone(), pending.clone(), lite.clone());
+        let strip = event_loop.create_proxy();
+        let built = WebViewBuilder::new_with_web_context(&mut context)
+            .with_additional_browser_args(ARGS)
+            .with_initialization_script_for_main_only(BRIDGE, true)
+            .with_ipc_handler(move |req| {
+                // Only Apple's player page may talk to the app.
+                if req.uri().host() != Some("music.apple.com") {
+                    return;
+                }
+                let Ok(mut v) = serde_json::from_str::<Value>(req.body()) else { return };
+                match v["t"].as_str() {
+                    Some("res") => {
+                        let id = v["id"].as_u64().unwrap_or(0);
+                        if let Some(s) = ipc_pending.lock().unwrap().remove(&id) {
+                            let _ = s.send(if v["ok"] == true {
+                                Ok(v["data"].take())
+                            } else {
+                                Err(anyhow!("{} ({})", v["err"].as_str().unwrap_or("Błąd"), v["status"]))
+                            });
+                        }
+                    }
+                    kind => {
+                        if kind == Some("ready") {
+                            // A fresh page: nobody will answer requests made to the previous one.
+                            ipc_pending.lock().unwrap().clear();
+                        }
+                        if kind == Some("ready") && ipc_lite.load(Ordering::Relaxed) {
+                            let _ = strip.send_event(Cmd::Eval("__riffle.strip()".into()));
+                        }
+                        let _ = ipc_tx.unbounded_send(EngineEvent::Message(v));
                     }
                 }
-                kind => {
-                    if kind == Some("ready") && ipc_lite.load(Ordering::Relaxed) {
-                        let _ = strip.send_event(Cmd::Eval("__riffle.strip()".into()));
-                    }
-                    let _ = ipc_tx.unbounded_send(EngineEvent::Message(v));
-                }
+            })
+            .build(&window);
+        match built {
+            Err(_) if tries < 20 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(500));
             }
-        })
-        .build(&window)
-        .map_err(|e| anyhow!("Nie udało się uruchomić WebView2: {e}"))?;
+            done => break done,
+        }
+    }
+    .map_err(|e| anyhow!("Nie udało się uruchomić WebView2: {e}"))?;
 
     unsafe {
         let core = webview.webview();

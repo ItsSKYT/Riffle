@@ -86,6 +86,8 @@ pub struct Riffle {
     pub toast: Option<SharedString>,
     pub sleep: Option<Sleep>,
     pub playlists: Vec<Item>,
+    /// Playlist of loved songs, once found.
+    pub favorites: Option<Item>,
     pub hover: Option<SharedString>,
     pub focus: FocusHandle,
     pub mini: Option<AnyWindowHandle>,
@@ -168,6 +170,7 @@ impl Riffle {
             toast: None,
             sleep: None,
             playlists: vec![],
+            favorites: None,
             hover: None,
             focus: cx.focus_handle(),
             mini: None,
@@ -215,6 +218,11 @@ impl Riffle {
                         cx.notify();
                         return;
                     }
+                    // Next time open Apple's page straight in the account's country.
+                    if self.auth && !self.storefront.is_empty() && self.storefront != self.config.country {
+                        self.config.country = self.storefront.clone();
+                        self.config.save();
+                    }
                     let c = self.config.clone();
                     self.call("volume", &[json!(c.volume)]);
                     self.call("bitrate", &[json!(if c.high_quality { 256 } else { 64 })]);
@@ -243,12 +251,23 @@ impl Riffle {
                 }
                 "error" => {
                     let raw = m["msg"].as_str().unwrap_or("");
-                    let text = if raw.contains("SUBSCRIPTION") {
+                    let reason = m["reason"].as_str().unwrap_or("");
+                    crate::config::log(&m.to_string());
+                    let is = |k: &str| raw.contains(k) || reason.contains(k);
+                    let text = if is("SUBSCRIPTION") {
                         "Ten utwór wymaga aktywnej subskrypcji Apple Music".to_string()
-                    } else if raw.contains("CONTENT_") || raw.contains("NOT_FOUND") {
-                        "Ten materiał jest niedostępny w Twoim regionie".into()
+                    } else if is("CONTENT_EQUIVALENT") || is("GEO_BLOCK") {
+                        "Ten utwór nie jest dostępny w kraju Twojego konta".into()
+                    } else if is("CONTENT_RESTRICTED") {
+                        "Treści wulgarne są zablokowane w ustawieniach konta Apple".into()
+                    } else if is("DEVICE_LIMIT") {
+                        "Apple Music gra już na innym urządzeniu".into()
+                    } else if raw.contains("DRM") {
+                        "Moduł DRM jeszcze się pobiera. Spróbuj za chwilę".into()
+                    } else if is("CONTENT_UNAVAILABLE") || is("NOT_FOUND") {
+                        "Apple Music nie udostępnia teraz tego utworu".into()
                     } else {
-                        format!("Apple Music zgłasza błąd: {raw}")
+                        format!("Apple Music zgłasza błąd: {}", if raw.is_empty() { reason } else { raw })
                     };
                     self.say(text, cx);
                 }
@@ -311,6 +330,7 @@ impl Riffle {
     fn load_playlists(&mut self, cx: &mut Context<Self>) {
         if !self.auth {
             self.playlists.clear();
+            self.favorites = None;
             return;
         }
         let req = self.engine.request(None, "/v1/me/library/playlists", json!({"limit": 100}), Value::Null);
@@ -326,6 +346,32 @@ impl Riffle {
     }
 
     // ---- navigation --------------------------------------------------------
+
+    pub fn on_favorites(&self) -> bool {
+        matches!((&self.page().route, &self.favorites), (Route::Detail(i), Some(f)) if i.id == f.id)
+    }
+
+    pub fn open_favorites(&mut self, cx: &mut Context<Self>) {
+        if !self.need_login(cx) || self.on_favorites() {
+            return;
+        }
+        if let Some(f) = self.favorites.clone() {
+            return self.open(Route::Detail(f), cx);
+        }
+        let req = crate::api::favorites(self.engine.clone());
+        cx.spawn(async move |this, cx| {
+            let found = req.await;
+            let _ = this.update(cx, |this, cx| match found {
+                Ok(Some(f)) => {
+                    this.favorites = Some(f.clone());
+                    this.open(Route::Detail(f), cx);
+                }
+                Ok(None) => this.say("Nie masz jeszcze ulubionych. Kliknij serce przy utworze", cx),
+                Err(e) => this.say(format!("Nie udało się otworzyć ulubionych: {e}"), cx),
+            });
+        })
+        .detach();
+    }
 
     pub fn open(&mut self, route: Route, cx: &mut Context<Self>) {
         self.now_open = false;
@@ -817,6 +863,7 @@ impl Riffle {
         self.config.session = None;
         self.config.save();
         self.playlists.clear();
+        self.favorites = None;
         self.say("Wylogowano", cx);
     }
 
@@ -1007,6 +1054,7 @@ impl Riffle {
             "s" => self.toggle_shuffle(cx),
             "r" => self.cycle_repeat(cx),
             "n" => self.show_now(cx),
+            "u" => self.open_favorites(cx),
             "q" => {
                 self.queue_open = !self.queue_open;
                 cx.notify();
@@ -1064,6 +1112,7 @@ impl Riffle {
                 }
             }
             "apple" => self.apple(None, cx),
+            "js" => self.engine.call(&format!("x,(()=>{{{}}})", &line[3..]), &[]),
             "scroll" => self.page().list.scroll_by(px(na as f32)),
             "volume" => self.set_volume(na as f32 / 100., cx),
             "light" => self.update_config(|c| c.light = !c.light, window, cx),

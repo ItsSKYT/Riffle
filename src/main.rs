@@ -162,10 +162,32 @@ fn already_running() -> bool {
     true
 }
 
+/// Ties child processes to this one: if Riffle crashes, Windows also ends its WebView2,
+/// which would otherwise keep the profile locked and break the next start.
+/// On a normal exit `kill` is turned off so WebView2 can save the sign-in and close by itself.
+fn tie_children(job: Option<windows::Win32::Foundation::HANDLE>, kill: bool) -> Option<windows::Win32::Foundation::HANDLE> {
+    use windows::Win32::System::{JobObjects::*, Threading::GetCurrentProcess};
+    unsafe {
+        let new = job.is_none();
+        let job = job.or_else(|| CreateJobObjectW(None, windows::core::PCWSTR::null()).ok())?;
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        if kill {
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        }
+        let size = size_of_val(&info) as u32;
+        SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const info).cast(), size).ok()?;
+        if new {
+            AssignProcessToJobObject(job, GetCurrentProcess()).ok()?;
+        }
+        Some(job)
+    }
+}
+
 fn main() {
     if already_running() {
         return;
     }
+    let job = tie_children(None, true);
     let config = config::Config::load();
     let (engine, events) = engine::Engine::start(config.country.clone());
     gpui_platform::application().with_assets(Assets).with_http_client(Arc::new(net::Http::new())).run(move |cx| {
@@ -214,5 +236,8 @@ fn main() {
         .detach_and_log_err(cx);
     });
     // The WebView thread never returns on its own.
+    if job.is_some() {
+        tie_children(job, false);
+    }
     std::process::exit(0);
 }

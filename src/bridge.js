@@ -34,11 +34,32 @@
     }, 120);
   };
   const now = () => { send('now', { item: pick(mk.nowPlayingItem) }); time(true); queue(); };
+  const fail = e => {
+    const msg = String((e && (e.message || e.name)) || e || '');
+    if (/interrupted|abort/i.test(msg)) return;
+    const item = mk.nowPlayingItem;
+    send('error', {
+      msg, reason: String((e && (e.reason || e.errorCode)) || ''), auth: mk.isAuthorized, preview: !!mk.previewOnly,
+      page: mk.storefrontId || '', account: mk.storefrontCountryCode || '', item: item ? String(item.id) : ''
+    });
+    state();
+  };
   const guard = f => async (...a) => {
-    try { return await f(...a); } catch (e) {
-      const m = String((e && (e.message || e.name)) || e);
-      if (!/interrupted|abort/i.test(m)) send('error', { msg: m });
-    }
+    try { return await f(...a); } catch (e) { fail(e); }
+  };
+  const kit = () => [mk._playbackController, ...Object.values(mk.playbackControllers || {})]
+    .map(c => c && c.storekit).find(k => k && k.requestStorefrontCountryCode);
+  // MusicKit refuses to play when the page's country differs from the account's,
+  // so a signed-in session always follows the account.
+  const follow = async () => {
+    if (!mk.isAuthorized) return;
+    try {
+      const home = (await mk.api.music('/v1/me/storefront')).data.data[0].id;
+      // MusicKit silently assumes "us" when it has not stored the account's country yet.
+      if (mk.storefrontCountryCode !== home) await kit().requestStorefrontCountryCode();
+      mk.storefrontId = home;
+    } catch (e) { fail(e); }
+    mk.previewOnly = false;
   };
   const F = window.__riffle = {
     api: async (id, path, params, method, body) => {
@@ -88,11 +109,28 @@
     logout: guard(async () => { await mk.unauthorize(); }),
     strip: () => document.body.replaceChildren()
   };
+  // On the very first start Widevine may arrive after MusicKit has looked for it.
+  // MusicKit looks only once, so reload the page when the module is there.
+  const drm = async () => {
+    if (mk.canAuthorize() || mk.canUnauthorize()) return;
+    const want = [{
+      initDataTypes: ['cenc'], audioCapabilities: [{ contentType: 'audio/mp4;codecs="mp4a.40.2"' }],
+      videoCapabilities: [{ contentType: 'video/mp4;codecs="avc1.42E01E"', robustness: 'SW_SECURE_CRYPTO' }]
+    }];
+    for (let i = 0; i < 120; i++) {
+      try {
+        await navigator.requestMediaKeySystemAccess('com.widevine.alpha', want);
+        if (!sessionStorage.riffleDrm && !mk.isPlaying) { sessionStorage.riffleDrm = 1; location.reload(); }
+        return;
+      } catch (_) { await new Promise(r => setTimeout(r, 1000)); }
+    }
+  };
   const boot = setInterval(async () => {
     let m; try { m = window.MusicKit && MusicKit.getInstance(); } catch (_) { }
     if (!m || !m.api || !m.api.music || !document.body) return;
     clearInterval(boot);
     mk = m;
+    await follow();
     try {
       const r = await mk.api.music('/v1/storefronts/' + (mk.storefrontId || 'us'));
       const a = r.data.data[0].attributes, want = window.__riffleLang || 'pl';
@@ -108,9 +146,10 @@
     on('shuffleModeDidChange', () => { state(); queue(); });
     on('repeatModeDidChange', state);
     on('autoplayEnabledDidChange', state);
-    on('mediaPlaybackError', e => send('error', { msg: String((e && (e.message || e.name)) || 'Błąd odtwarzania') }));
-    on('authorizationStatusDidChange', () => send('auth', { auth: mk.isAuthorized }));
+    on('mediaPlaybackError', fail);
+    on('authorizationStatusDidChange', async () => { await follow(); send('auth', { auth: mk.isAuthorized }); });
     send('ready', { auth: mk.isAuthorized, sf: mk.storefrontId || '' });
     state();
+    drm();
   }, 100);
 })();

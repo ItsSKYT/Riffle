@@ -58,7 +58,7 @@ Dane aplikacji: `%LOCALAPPDATA%\Riffle`.
 ## Skróty
 
 Spacja, strzałki (±10 s), Ctrl+strzałki (utwór, głośność), Ctrl+F (szukaj),
-S, R (losowo, powtarzanie), N (teraz gra), Q (kolejka), 1 do 6 (widoki).
+S, R (losowo, powtarzanie), N (teraz gra), Q (kolejka), U (ulubione), 1 do 6 (widoki).
 
 Klawisze multimedialne działają przez systemowy panel odtwarzania Windows.
 

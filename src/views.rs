@@ -105,6 +105,13 @@ impl Riffle {
                         .on_click(cx.listener(|a, _, _, cx| a.apple(None, cx))),
                 )
             })
+            .when(self.auth, |d| {
+                let ico = if self.on_favorites() { "heart-fill" } else { "heart" };
+                d.child(
+                    icon_btn("favorites", ico, "Ulubione utwory (U)", 17., true, cx)
+                        .on_click(cx.listener(|a, _, _, cx| a.open_favorites(cx))),
+                )
+            })
             .child(
                 icon_btn("settings", "settings", "Ustawienia", 17., true, cx)
                     .mr_2()
@@ -471,6 +478,7 @@ impl Riffle {
             ("Ctrl F", "Szukaj"),
             ("S, R", "Losowo, powtarzanie"),
             ("N, Q", "Teraz gra, kolejka"),
+            ("U", "Ulubione utwory"),
             ("1 do 6", "Widoki i ustawienia"),
         ];
         div()

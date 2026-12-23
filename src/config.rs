@@ -39,6 +39,17 @@ pub fn data_dir() -> PathBuf {
     d
 }
 
+/// Playback errors, for diagnosing. Starts over when it grows past 256 KB.
+pub fn log(line: &str) {
+    use std::io::Write;
+    let path = data_dir().join("errors.log");
+    let big = std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).write(true).append(!big).truncate(big).open(path) {
+        let secs = std::time::UNIX_EPOCH.elapsed().map(|d| d.as_secs()).unwrap_or(0);
+        let _ = writeln!(f, "{secs} {line}");
+    }
+}
+
 impl Config {
     pub fn load() -> Self {
         std::fs::read(data_dir().join("config.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()

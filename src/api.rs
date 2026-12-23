@@ -119,6 +119,25 @@ async fn charts(e: &Engine, genre: Option<&str>) -> Result<Vec<Section>> {
     .collect())
 }
 
+/// Apple tags the playlist of loved songs; its name depends on the account's language.
+fn pick_favorites(list: &Value) -> Option<Item> {
+    let all = list.as_array()?;
+    let tagged = |v: &&Value| v["attributes"]["tags"].as_array().is_some_and(|t| t.iter().any(|t| t == "favorited"));
+    all.iter().find(tagged).and_then(Item::parse)
+}
+
+pub async fn favorites(e: Engine) -> Result<Option<Item>> {
+    for page in 0..20 {
+        let r =
+            get(&e, "/v1/me/library/playlists", json!({"limit": 100, "offset": page * 100, "extend[library-playlists]": "tags"})).await?;
+        let found = pick_favorites(&r["data"]);
+        if found.is_some() || r["next"].is_null() {
+            return Ok(found);
+        }
+    }
+    Ok(None)
+}
+
 pub async fn load(e: Engine, route: Route, auth: bool) -> Result<Loaded> {
     let mut out = Loaded::default();
     let mut add = |s: Section| {
@@ -267,4 +286,18 @@ async fn detail(e: &Engine, item: Item) -> Result<Loaded> {
     }
     out.hero = Some(hero);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_favorites_by_tag() {
+        let p =
+            |id: &str, tags: Value| json!({"id": id, "type": "library-playlists", "attributes": {"name": "Ulubione utwory", "tags": tags}});
+        let list = json!([p("p.1", Value::Null), p("p.2", json!(["favorited"]))]);
+        assert_eq!(pick_favorites(&list).unwrap().id.as_ref(), "p.2");
+        assert!(pick_favorites(&json!([p("p.1", json!([]))])).is_none());
+    }
 }
