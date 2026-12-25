@@ -545,6 +545,24 @@ impl Riffle {
                 cx,
                 |c| c.suspend = !c.suspend,
             ))
+            .child(head("Status na Discordzie"))
+            .child(div().text_sm().text_color(t.muted).child(
+                "Pokazuje na Twoim profilu utwór, wykonawcę i okładkę. Załóż aplikację na discord.com/developers, \
+                 nazwij ją Riffle i wklej jej ID. Puste pole wyłącza status.",
+            ))
+            .child(
+                div()
+                    .mt_3()
+                    .w(px(280.))
+                    .px_2()
+                    .h(px(40.))
+                    .flex()
+                    .items_center()
+                    .rounded_lg()
+                    .border_1()
+                    .border_color(t.line)
+                    .child(Input::new(&self.discord_input).appearance(false)),
+            )
             .child(head("Skróty"))
             .children(keys.map(|(k, v)| {
                 div()

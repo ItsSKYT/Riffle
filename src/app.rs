@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use crate::{
     api::{self, Layout, Route, Section, Tab},
     config::Config,
+    discord::{self, Discord},
     engine::{Engine, EngineEvent},
     model::{Item, Kind},
     player::Player,
@@ -80,6 +81,7 @@ pub struct Riffle {
     pub menu: Option<Menu>,
     pub naming: Option<Option<Item>>,
     pub name_input: Entity<InputState>,
+    pub discord_input: Entity<InputState>,
     pub now_open: bool,
     pub queue_open: bool,
     pub apple_window: bool,
@@ -91,6 +93,7 @@ pub struct Riffle {
     pub hover: Option<SharedString>,
     pub focus: FocusHandle,
     pub mini: Option<AnyWindowHandle>,
+    discord: Discord,
     next_id: u64,
     idle: Instant,
     search_task: Option<Task<()>>,
@@ -108,6 +111,8 @@ impl Riffle {
     ) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Szukaj muzyki"));
         let name_input = cx.new(|cx| InputState::new(window, cx).placeholder("Nazwa playlisty"));
+        let discord_input = cx.new(|cx| InputState::new(window, cx).placeholder("ID aplikacji Discord"));
+        discord_input.update(cx, |s, cx| s.set_value(config.discord_id.clone(), window, cx));
         let subs = vec![
             cx.subscribe_in(&search, window, |this, _, e: &InputEvent, _, cx| match e {
                 InputEvent::Change => this.typed(cx),
@@ -117,6 +122,11 @@ impl Riffle {
             cx.subscribe_in(&name_input, window, |this, _, e: &InputEvent, window, cx| {
                 if let InputEvent::PressEnter { .. } = e {
                     this.create_playlist(window, cx)
+                }
+            }),
+            cx.subscribe_in(&discord_input, window, |this, _, e: &InputEvent, _, cx| {
+                if let InputEvent::Change = e {
+                    this.set_discord(cx)
                 }
             }),
         ];
@@ -164,6 +174,7 @@ impl Riffle {
             menu: None,
             naming: None,
             name_input,
+            discord_input,
             now_open: false,
             queue_open: false,
             apple_window: false,
@@ -174,6 +185,7 @@ impl Riffle {
             hover: None,
             focus: cx.focus_handle(),
             mini: None,
+            discord: Discord::new(),
             next_id: 0,
             idle: Instant::now(),
             search_task: None,
@@ -199,6 +211,7 @@ impl Riffle {
         match e {
             EngineEvent::Failed(m) => {
                 self.failed = Some(m);
+                self.discord.show("", None, 0., 0.);
                 self.rebuild(cx);
             }
             EngineEvent::WindowClosed => {
@@ -290,12 +303,33 @@ impl Riffle {
                         }
                         self.load_rating(now, cx);
                     }
+                    // A new item comes with the old position; the right one follows at once as "time".
+                    if matches!(kind, "state" | "time") {
+                        self.share(cx);
+                    }
                     if changed || kind != "time" {
                         cx.notify();
                     }
                 }
             },
         }
+    }
+
+    /// Keeps the Discord status in step with the player.
+    fn share(&mut self, cx: &App) {
+        let p = self.player.read(cx);
+        self.discord.show(&self.config.discord_id, p.now.as_ref().filter(|_| p.playing()), p.position(), p.dur);
+    }
+
+    fn set_discord(&mut self, cx: &mut Context<Self>) {
+        let id = self.discord_input.read(cx).value().trim().to_string();
+        if id == self.config.discord_id || !(id.is_empty() || discord::valid(&id)) {
+            return;
+        }
+        self.say(if id.is_empty() { "Status na Discordzie jest wyłączony" } else { "Discord pokaże, czego słuchasz" }, cx);
+        self.config.discord_id = id;
+        self.config.save();
+        self.share(cx);
     }
 
     pub fn save_session(&mut self, cx: &App) {
@@ -850,6 +884,7 @@ impl Riffle {
             p.state = 3;
             cx.notify();
         });
+        self.share(cx);
         cx.notify();
     }
 
@@ -1019,7 +1054,7 @@ impl Riffle {
 
     pub fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &e.keystroke;
-        let typing = self.search.focus_handle(cx).is_focused(window) || self.name_input.focus_handle(cx).is_focused(window);
+        let typing = [&self.search, &self.name_input, &self.discord_input].into_iter().any(|i| i.focus_handle(cx).is_focused(window));
         let ctrl = k.modifiers.control;
         match k.key.as_str() {
             "escape" => {

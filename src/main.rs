@@ -4,6 +4,7 @@ mod api;
 mod app;
 mod config;
 mod deck;
+mod discord;
 mod engine;
 mod model;
 mod net;
