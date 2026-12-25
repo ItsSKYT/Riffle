@@ -13,6 +13,8 @@ pub struct Config {
     pub autoplay: bool,
     pub country: String,
     pub suspend: bool,
+    /// Id of the user's own Discord application; empty turns the status off.
+    pub discord_id: String,
     /// Last queue: song ids, position, seconds.
     pub session: Option<(Vec<String>, usize, f64)>,
 }
@@ -28,6 +30,7 @@ impl Default for Config {
             autoplay: false,
             country: "pl".into(),
             suspend: true,
+            discord_id: String::new(),
             session: None,
         }
     }

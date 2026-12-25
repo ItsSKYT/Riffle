@@ -32,6 +32,7 @@ muzyka z oficjalnego odtwarzacza Apple, logowanie na stronie Apple.
 | **Odkrywanie** | Start, gatunki, radio, wyszukiwarka, strony albumów i artystów |
 | **Biblioteka** | Twoje utwory, albumy i playlisty po zalogowaniu |
 | **Widoki** | Pełny ekran odtwarzania, mini odtwarzacz, motyw jasny i ciemny |
+| **Discord** | Status z utworem, wykonawcą i okładką, po wpisaniu ID własnej aplikacji |
 | **Zasoby** | Około 146 MB RAM podczas grania, razem z silnikiem; w ciszy silnik zasypia |
 
 ## Uruchomienie
@@ -54,6 +55,15 @@ Apple Music; bez logowania grają 30-sekundowe fragmenty.
 - Tekst utworu i teledyski otwierają się w oknie Apple Music.
 
 Dane aplikacji: `%LOCALAPPDATA%\Riffle`.
+
+## Status na Discordzie
+
+1. Załóż aplikację na [discord.com/developers](https://discord.com/developers/applications) i nazwij ją Riffle.
+   Ta nazwa pokaże się w statusie.
+2. Skopiuj jej *Application ID* i wklej w Riffle: **Ustawienia → Status na Discordzie**.
+
+Riffle rozmawia tylko z programem Discord na tym komputerze i wysyła mu tytuł, wykonawcę, album,
+adres okładki i czas utworu. Bez wpisanego ID nie wysyła nic.
 
 ## Skróty
 
